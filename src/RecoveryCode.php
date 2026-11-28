@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\RecoveryCode;
 
+use Componenta\Stdlib\RandomToken;
+
 final readonly class RecoveryCode implements \JsonSerializable
 {
+    private const int RAW_BYTES = 16;
+
     private const string PATTERN =
         '/\A[a-f0-9]{4}(?:-[a-f0-9]{4}){7}\z/D';
 
@@ -22,7 +26,7 @@ final readonly class RecoveryCode implements \JsonSerializable
 
     public static function generate(): self
     {
-        return self::fromBytes(random_bytes(16));
+        return new self(implode('-', str_split(RandomToken::generateHex(self::RAW_BYTES), 4)));
     }
 
     public static function fromString(
@@ -36,7 +40,7 @@ final readonly class RecoveryCode implements \JsonSerializable
         #[\SensitiveParameter]
         string $bytes,
     ): self {
-        if (strlen($bytes) !== 16) {
+        if (strlen($bytes) !== self::RAW_BYTES) {
             throw new \InvalidArgumentException(
                 'Recovery code source must contain exactly 16 bytes.',
             );

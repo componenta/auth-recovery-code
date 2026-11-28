@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Auth\RecoveryCode;
 
 use Componenta\Identity\UuidInterface;
+use Componenta\Stdlib\RandomToken;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Injection\Fragment;
 use Cycle\Database\Query\OnConflict;
@@ -53,7 +54,7 @@ final readonly class DatabaseRecoveryCodeManager implements
         }
 
         $subject = $subjectId->toString();
-        $batchId = bin2hex(random_bytes(16));
+        $batchId = RandomToken::generateHex(16);
         $createdAt = $this->format($this->now());
 
         $this->database->transaction(function () use (
