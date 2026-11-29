@@ -9,7 +9,15 @@
   the previous Auth 3 and Session HTTP 2 dependency families are incompatible.
 - Require `componenta/identity ^1.1.1` and test with `componenta/clock ^1.2.0`.
 
+### Correctness
+
+- Preserve the current recovery-code batch when preparing the new JSON response
+  fails. The manager's optional preparation callback runs before persistence.
+
 ### Migration
+
+- Custom RecoveryCodeManagerInterface implementations must accept and honor the
+  optional third preparation callback argument before replacing the batch.
 
 - Recovery-code regeneration require an explicit
   `FactorManagementGuard` with an authoritative session registry, account

@@ -56,6 +56,70 @@ final class DatabaseRecoveryCodeManagerTest extends TestCase
         );
     }
 
+
+    public function testFailedPreparationLeavesExistingCodesAndNeverActivatesProposedCodes(): void
+    {
+        self::requireSqlite();
+        $manager = new DatabaseRecoveryCodeManager(
+            SqliteDatabaseFixture::create(),
+            new FrozenClock('2030-01-01T00:00:00Z', 'UTC'),
+        );
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $existing = $manager->regenerate($subject, 3);
+        self::assertTrue($manager->consume($subject, $existing->codes[0]));
+        $proposed = null;
+        $failure = new \RuntimeException('Response preparation failed.');
+
+        try {
+            $manager->regenerate($subject, 2, static function (\Componenta\Auth\RecoveryCode\RecoveryCodeBatch $batch) use (&$proposed, $failure): void {
+                $proposed = $batch;
+                throw $failure;
+            });
+            self::fail('Preparation failure must be propagated.');
+        } catch (\RuntimeException $observed) {
+            self::assertSame($failure, $observed);
+        }
+
+        self::assertInstanceOf(\Componenta\Auth\RecoveryCode\RecoveryCodeBatch::class, $proposed);
+        self::assertCount(2, $proposed->codes);
+        self::assertSame(2, $manager->remaining($subject));
+        foreach ($proposed->codes as $code) {
+            self::assertFalse($manager->consume($subject, $code));
+        }
+        self::assertFalse($manager->consume($subject, $existing->codes[0]));
+        self::assertTrue($manager->consume($subject, $existing->codes[1]));
+        self::assertTrue($manager->consume($subject, $existing->codes[2]));
+    }
+
+    public function testSuccessfulPreparationAndCommitActivateExactlyThePreparedBatch(): void
+    {
+        self::requireSqlite();
+        $manager = new DatabaseRecoveryCodeManager(
+            SqliteDatabaseFixture::create(),
+            new FrozenClock('2030-01-01T00:00:00Z', 'UTC'),
+        );
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $existing = $manager->regenerate($subject, 3);
+        $prepared = [];
+        $batch = $manager->regenerate($subject, 2, static function (\Componenta\Auth\RecoveryCode\RecoveryCodeBatch $candidate) use ($manager, $subject, &$prepared): void {
+            self::assertSame(3, $manager->remaining($subject));
+            foreach ($candidate->codes as $code) {
+                self::assertFalse($manager->consume($subject, $code));
+                $prepared[] = $code->toString();
+            }
+        });
+
+        self::assertCount(2, $prepared);
+        self::assertSame(2, $manager->remaining($subject));
+        foreach ($existing->codes as $code) {
+            self::assertFalse($manager->consume($subject, $code));
+        }
+        self::assertSame($prepared, array_map(static fn($code): string => $code->toString(), $batch->codes));
+        foreach ($prepared as $code) {
+            self::assertTrue($manager->consume($subject, \Componenta\Auth\RecoveryCode\RecoveryCode::fromString($code)));
+        }
+    }
+
     private static function requireSqlite(): void
     {
         if (!extension_loaded('pdo_sqlite')) {

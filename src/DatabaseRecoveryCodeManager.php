@@ -40,6 +40,7 @@ final readonly class DatabaseRecoveryCodeManager implements
     public function regenerate(
         UuidInterface $subjectId,
         int $count = 10,
+        #[\SensitiveParameter] ?\Closure $prepare = null,
     ): RecoveryCodeBatch {
         if ($count < self::MIN_CODES || $count > self::MAX_CODES) {
             throw new \InvalidArgumentException(
@@ -51,6 +52,12 @@ final readonly class DatabaseRecoveryCodeManager implements
 
         for ($i = 0; $i < $count; ++$i) {
             $codes[] = RecoveryCode::generate();
+        }
+
+        /** @var non-empty-list<RecoveryCode> $codes */
+        $batch = new RecoveryCodeBatch($codes);
+        if ($prepare !== null) {
+            $prepare($batch);
         }
 
         $subject = $subjectId->toString();
@@ -80,8 +87,7 @@ final readonly class DatabaseRecoveryCodeManager implements
             }
         });
 
-        /** @var non-empty-list<RecoveryCode> $codes */
-        return new RecoveryCodeBatch($codes);
+        return $batch;
     }
 
     #[\Override]

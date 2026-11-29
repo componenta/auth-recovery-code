@@ -25,3 +25,8 @@ See [UPGRADING.md](UPGRADING.md) for factor-management and storage migration req
 JSON response bodies use the shared `Componenta\Auth\Http\JsonResponseBody`.
 Encoding and stream failures abort publication with sanitized exceptions;
 credential lifecycle and compensation remain owned by the mechanism.
+
+The regeneration endpoint stages the complete JSON body before replacing the
+current recovery-code batch. If preparation fails, the manager leaves existing
+codes unchanged. A response must not be delivered until regeneration returns
+successfully; a later network delivery failure cannot be rolled back.

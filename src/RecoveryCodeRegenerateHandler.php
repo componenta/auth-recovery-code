@@ -42,13 +42,18 @@ final readonly class RecoveryCodeRegenerateHandler implements
             ->withHeader('Content-Type', 'application/json')
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('Pragma', 'no-cache');
-        $batch = $this->codes->regenerate($identity->uuid, $this->count);
-        JsonResponseBody::write($response, [
-            'codes' => array_map(
-                static fn(RecoveryCode $code): string => $code->toString(),
-                $batch->codes,
-            ),
-        ]);
+        $this->codes->regenerate(
+            $identity->uuid,
+            $this->count,
+            static function (#[\SensitiveParameter] RecoveryCodeBatch $batch) use ($response): void {
+                JsonResponseBody::write($response, [
+                    'codes' => array_map(
+                        static fn(RecoveryCode $code): string => $code->toString(),
+                        $batch->codes,
+                    ),
+                ]);
+            },
+        );
 
         return $response;
     }

@@ -53,6 +53,8 @@ final class RegenerationAuthorizationTest extends TestCase
 
         [$gate, $request, , $identity] = $this->context('allowed');
         $manager = new DatabaseRecoveryCodeManager(SqliteDatabaseFixture::create(), new FrozenClock('2030-01-01T00:00:00Z', 'UTC'));
+        $existing = $manager->regenerate($identity->uuid, 3);
+        self::assertTrue($manager->consume($identity->uuid, $existing->codes[0]));
         $sink = new class {
             public string $body = '';
             public int $calls = 0;
@@ -92,6 +94,11 @@ final class RegenerationAuthorizationTest extends TestCase
             self::assertNull($response);
             self::assertSame('Could not write a complete authentication response.', $failureObserved->getMessage());
             self::assertNull($failureObserved->getPrevious());
+            self::assertSame(2, $manager->remaining($identity->uuid));
+            self::assertFalse($manager->consume($identity->uuid, $existing->codes[0]));
+            self::assertTrue($manager->consume($identity->uuid, $existing->codes[1]));
+            self::assertTrue($manager->consume($identity->uuid, $existing->codes[2]));
+            self::assertSame(0, $manager->remaining($identity->uuid));
 
             return;
         }
@@ -102,6 +109,9 @@ final class RegenerationAuthorizationTest extends TestCase
         self::assertJson((string) $response->getBody());
         $body = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
         self::assertCount(2, $body['codes']);
+        self::assertSame(2, $manager->remaining($identity->uuid));
+        self::assertFalse($manager->consume($identity->uuid, $existing->codes[1]));
+        self::assertFalse($manager->consume($identity->uuid, $existing->codes[2]));
         foreach ($body['codes'] as $code) {
             self::assertTrue($manager->consume($identity->uuid, RecoveryCode::fromString($code)));
         }
@@ -156,11 +166,18 @@ final class RegenerationAuthorizationTest extends TestCase
         [$gate, $request, $responses, $identity] = $this->context($case);
         $manager = $this->createMock(RecoveryCodeManagerInterface::class);
         $manager->expects($case === 'allowed' ? self::once() : self::never())->method('regenerate')
-            ->willReturn(new RecoveryCodeBatch([RecoveryCode::generate()]));
+            ->willReturnCallback(static function (UuidInterface $subject, int $count, ?\Closure $prepare): RecoveryCodeBatch {
+                $batch = new RecoveryCodeBatch([RecoveryCode::fromBytes(str_repeat('a', 16))]);
+                $prepare?->__invoke($batch);
+                return $batch;
+            });
         $handler = new RecoveryCodeRegenerateHandler($manager, $responses, $gate);
         $response = $handler->handle($request);
         self::assertSame($status, $response->getStatusCode());
         self::assertStringContainsString('no-store', $response->getHeaderLine('Cache-Control'));
+        if ($case === 'allowed') {
+            self::assertSame(['codes' => ['6161-6161-6161-6161-6161-6161-6161-6161']], json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR));
+        }
     }
 
     public static function requests(): iterable

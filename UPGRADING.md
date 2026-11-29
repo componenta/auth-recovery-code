@@ -23,3 +23,12 @@ The bundled HTTP regeneration handler also requires the explicit
 `AuthenticationAdmission`, a CSRF key and a bounded `AssuranceRequirement` for an
 existing permitted factor. Bootstrap and replacement policies are application
 choices, not an implicit allow for any authenticated session.
+
+Custom `RecoveryCodeManagerInterface` implementations must accept the optional
+third `?Closure $prepare` argument of `regenerate()` and invoke it once with the
+proposed batch before modifying persistent state. If preparation throws, the
+current batch must remain unchanged. The callback must only stage output; never
+publish a response or modify recovery state inside it. After preparation, commit
+the replacement atomically. Failed database writes also require discarding the
+staged response. Ordinary callers that omit the callback keep their original
+call syntax.
