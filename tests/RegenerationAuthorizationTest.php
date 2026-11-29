@@ -159,7 +159,13 @@ final class RegenerationAuthorizationTest extends TestCase
             (new RecoveryCodeRegenerateHandler($manager, $responses, $gate, count: 2))->handle($request);
             self::fail('Response preparation must fail.');
         } catch (\RuntimeException $exception) {
-            self::assertSame($failure, $exception);
+            if ($stage === 'factory') {
+                self::assertSame($failure, $exception);
+            } else {
+                self::assertInstanceOf(\Componenta\Auth\Http\Exception\TransportException::class, $exception);
+                self::assertSame('Could not apply authentication response headers.', $exception->getMessage());
+                self::assertNull($exception->getPrevious());
+            }
         }
 
         self::assertTrue($manager->consume($identity->uuid, $existing->codes[0]));

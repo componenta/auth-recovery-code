@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\RecoveryCode;
 
+use Componenta\Auth\Http\CredentialResponseHeaders;
 use Componenta\Auth\Http\JsonResponseBody;
 use Componenta\Auth\Session\Http\FactorManagementGuard;
 use Componenta\Identity\IdentityInterface;
@@ -38,10 +39,7 @@ final readonly class RecoveryCodeRegenerateHandler implements
         }
 
         // Prepare the response before invalidating the user's previous batch.
-        $response = $this->responses->createResponse(200)
-            ->withHeader('Content-Type', 'application/json')
-            ->withHeader('Cache-Control', 'no-store')
-            ->withHeader('Pragma', 'no-cache');
+        $response = CredentialResponseHeaders::applyJson($this->responses->createResponse(200));
         $this->codes->regenerate(
             $identity->uuid,
             $this->count,
