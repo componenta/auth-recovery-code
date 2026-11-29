@@ -30,3 +30,8 @@ The regeneration endpoint stages the complete JSON body before replacing the
 current recovery-code batch. If preparation fails, the manager leaves existing
 codes unchanged. A response must not be delivered until regeneration returns
 successfully; a later network delivery failure cannot be rolled back.
+
+RecoveryCodeBatch requires a non-empty list of distinct RecoveryCode values.
+It snapshots the list without retaining caller-owned references; malformed
+or duplicate batches are rejected without exposing the submitted codes in
+exception arguments. The manager separately enforces its issuance count limit.
