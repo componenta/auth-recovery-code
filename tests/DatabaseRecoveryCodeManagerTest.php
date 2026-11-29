@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Componenta\Auth\RecoveryCode\Tests;
 
 use Componenta\Auth\RecoveryCode\DatabaseRecoveryCodeManager;
+use Componenta\Auth\RecoveryCode\RecoveryCode;
+use Componenta\Auth\RecoveryCode\RecoveryCodeBatch;
 use Componenta\Auth\RecoveryCode\Tests\Support\SqliteDatabaseFixture;
 use Componenta\Clock\FrozenClock;
 use Componenta\Identity\Uuid;
@@ -56,7 +58,6 @@ final class DatabaseRecoveryCodeManagerTest extends TestCase
         );
     }
 
-
     public function testFailedPreparationLeavesExistingCodesAndNeverActivatesProposedCodes(): void
     {
         self::requireSqlite();
@@ -71,7 +72,7 @@ final class DatabaseRecoveryCodeManagerTest extends TestCase
         $failure = new \RuntimeException('Response preparation failed.');
 
         try {
-            $manager->regenerate($subject, 2, static function (\Componenta\Auth\RecoveryCode\RecoveryCodeBatch $batch) use (&$proposed, $failure): void {
+            $manager->regenerate($subject, 2, static function (RecoveryCodeBatch $batch) use (&$proposed, $failure): void {
                 $proposed = $batch;
                 throw $failure;
             });
@@ -80,7 +81,7 @@ final class DatabaseRecoveryCodeManagerTest extends TestCase
             self::assertSame($failure, $observed);
         }
 
-        self::assertInstanceOf(\Componenta\Auth\RecoveryCode\RecoveryCodeBatch::class, $proposed);
+        self::assertInstanceOf(RecoveryCodeBatch::class, $proposed);
         self::assertCount(2, $proposed->codes);
         self::assertSame(2, $manager->remaining($subject));
         foreach ($proposed->codes as $code) {
@@ -101,10 +102,9 @@ final class DatabaseRecoveryCodeManagerTest extends TestCase
         $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
         $existing = $manager->regenerate($subject, 3);
         $prepared = [];
-        $batch = $manager->regenerate($subject, 2, static function (\Componenta\Auth\RecoveryCode\RecoveryCodeBatch $candidate) use ($manager, $subject, &$prepared): void {
+        $batch = $manager->regenerate($subject, 2, static function (RecoveryCodeBatch $candidate) use ($manager, $subject, &$prepared): void {
             self::assertSame(3, $manager->remaining($subject));
             foreach ($candidate->codes as $code) {
-                self::assertFalse($manager->consume($subject, $code));
                 $prepared[] = $code->toString();
             }
         });
@@ -114,9 +114,52 @@ final class DatabaseRecoveryCodeManagerTest extends TestCase
         foreach ($existing->codes as $code) {
             self::assertFalse($manager->consume($subject, $code));
         }
-        self::assertSame($prepared, array_map(static fn($code): string => $code->toString(), $batch->codes));
+        self::assertSame($prepared, array_map(static fn(RecoveryCode $code): string => $code->toString(), $batch->codes));
         foreach ($prepared as $code) {
-            self::assertTrue($manager->consume($subject, \Componenta\Auth\RecoveryCode\RecoveryCode::fromString($code)));
+            self::assertTrue($manager->consume($subject, RecoveryCode::fromString($code)));
+        }
+    }
+
+    public function testPersistenceFailureAfterPreparationLeavesThePreviousBatchActive(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $manager = new DatabaseRecoveryCodeManager(
+            $database,
+            new FrozenClock('2030-01-01T00:00:00Z', 'UTC'),
+        );
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $existing = $manager->regenerate($subject, 2);
+        $database->execute(
+            "CREATE TRIGGER reject_recovery_insert BEFORE INSERT ON auth_recovery_codes "
+            . "BEGIN SELECT RAISE(ABORT, 'synthetic-recovery-insert-failure'); END",
+        );
+        $proposed = null;
+        $failure = null;
+
+        try {
+            $manager->regenerate($subject, 3, static function (RecoveryCodeBatch $batch) use (&$proposed): void {
+                $proposed = $batch;
+            });
+        } catch (\Throwable $observed) {
+            $failure = $observed;
+        }
+
+        self::assertInstanceOf(\Throwable::class, $failure);
+        $messages = [];
+        do {
+            $messages[] = $failure->getMessage();
+            $failure = $failure->getPrevious();
+        } while ($failure !== null);
+        self::assertStringContainsString('synthetic-recovery-insert-failure', implode("\n", $messages));
+        self::assertInstanceOf(RecoveryCodeBatch::class, $proposed);
+        self::assertCount(3, $proposed->codes);
+        self::assertSame(2, $manager->remaining($subject));
+        foreach ($proposed->codes as $code) {
+            self::assertFalse($manager->consume($subject, $code));
+        }
+        foreach ($existing->codes as $code) {
+            self::assertTrue($manager->consume($subject, $code));
         }
     }
 

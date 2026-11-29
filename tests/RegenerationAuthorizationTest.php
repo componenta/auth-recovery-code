@@ -39,7 +39,7 @@ final class RegenerationAuthorizationTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function responseStreams(): iterable
     {
-        foreach (['complete', 'partial', 'stalled', 'throwing'] as $mode) {
+        foreach (['complete', 'partial', 'stalled', 'throwing', 'not-writable', 'initial-stall'] as $mode) {
             yield $mode => [$mode];
         }
     }
@@ -61,8 +61,11 @@ final class RegenerationAuthorizationTest extends TestCase
         };
         $failure = new \RuntimeException('Synthetic stream failure.');
         $stream = $this->createStub(StreamInterface::class);
-        $stream->method('isWritable')->willReturn(true);
+        $stream->method('isWritable')->willReturn($mode !== 'not-writable');
         $stream->method('write')->willReturnCallback(static function (string $bytes) use ($sink, $mode, $failure): int {
+            if ($mode === 'initial-stall') {
+                return 0;
+            }
             if (++$sink->calls > 1) {
                 if ($mode === 'stalled') {
                     return 0;
@@ -89,11 +92,14 @@ final class RegenerationAuthorizationTest extends TestCase
             $failureObserved = $exception;
         }
 
-        if (in_array($mode, ['stalled', 'throwing'], true)) {
+        if (!in_array($mode, ['complete', 'partial'], true)) {
             self::assertInstanceOf(\RuntimeException::class, $failureObserved, 'Incomplete codes must not be returned as success.');
             self::assertNull($response);
             self::assertSame('Could not write a complete authentication response.', $failureObserved->getMessage());
             self::assertNull($failureObserved->getPrevious());
+            if (in_array($mode, ['not-writable', 'initial-stall'], true)) {
+                self::assertSame('', $sink->body);
+            }
             self::assertSame(2, $manager->remaining($identity->uuid));
             self::assertFalse($manager->consume($identity->uuid, $existing->codes[0]));
             self::assertTrue($manager->consume($identity->uuid, $existing->codes[1]));
@@ -168,10 +174,12 @@ final class RegenerationAuthorizationTest extends TestCase
         $manager->expects($case === 'allowed' ? self::once() : self::never())->method('regenerate')
             ->willReturnCallback(static function (UuidInterface $subject, int $count, ?\Closure $prepare): RecoveryCodeBatch {
                 $batch = new RecoveryCodeBatch([RecoveryCode::fromBytes(str_repeat('a', 16))]);
-                $prepare?->__invoke($batch);
+                self::assertSame(1, $count);
+                self::assertInstanceOf(\Closure::class, $prepare);
+                $prepare($batch);
                 return $batch;
             });
-        $handler = new RecoveryCodeRegenerateHandler($manager, $responses, $gate);
+        $handler = new RecoveryCodeRegenerateHandler($manager, $responses, $gate, count: 1);
         $response = $handler->handle($request);
         self::assertSame($status, $response->getStatusCode());
         self::assertStringContainsString('no-store', $response->getHeaderLine('Cache-Control'));
