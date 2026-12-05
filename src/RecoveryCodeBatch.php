@@ -12,6 +12,15 @@ final readonly class RecoveryCodeBatch implements \JsonSerializable
     /** @param non-empty-list<RecoveryCode> $codes */
     public function __construct(#[\SensitiveParameter] array $codes)
     {
+        $this->codes = self::snapshot($codes);
+    }
+
+    /**
+     * @param array<array-key, mixed> $codes
+     * @return non-empty-list<RecoveryCode>
+     */
+    private static function snapshot(#[\SensitiveParameter] array $codes): array
+    {
         if ($codes === [] || !array_is_list($codes)) {
             throw new \InvalidArgumentException('Recovery-code batch must be a non-empty list.');
         }
@@ -33,8 +42,7 @@ final readonly class RecoveryCodeBatch implements \JsonSerializable
             $snapshot[] = $code;
         }
 
-        /** @var non-empty-list<RecoveryCode> $snapshot */
-        $this->codes = $snapshot;
+        return $snapshot;
     }
 
     /** @return array{codes: string} */
