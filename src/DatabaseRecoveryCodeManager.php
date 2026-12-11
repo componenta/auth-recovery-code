@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\RecoveryCode;
 
+use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Identity\UuidInterface;
 use Componenta\Stdlib\RandomToken;
 use Cycle\Database\DatabaseInterface;
@@ -18,7 +19,6 @@ final readonly class DatabaseRecoveryCodeManager implements
 {
     private const int MIN_CODES = 1;
     private const int MAX_CODES = 50;
-    private const string DATE_FORMAT = 'Y-m-d H:i:s.u';
 
     public function __construct(
         private DatabaseInterface $database,
@@ -62,7 +62,7 @@ final readonly class DatabaseRecoveryCodeManager implements
 
         $subject = $subjectId->toString();
         $batchId = RandomToken::generateHex(16);
-        $createdAt = $this->format($this->now());
+        $createdAt = UtcDateTimeCodec::format($this->now());
 
         $this->database->transaction(function () use (
             $subject,
@@ -96,7 +96,7 @@ final readonly class DatabaseRecoveryCodeManager implements
         #[\SensitiveParameter]
         RecoveryCode $code,
     ): bool {
-        $now = $this->format($this->now());
+        $now = UtcDateTimeCodec::format($this->now());
 
         return $this->database->update($this->table)
             ->where('subject_uuid', $subjectId->toString())
@@ -163,9 +163,4 @@ final readonly class DatabaseRecoveryCodeManager implements
         return $this->clock->now()->setTimezone(new DateTimeZone('UTC'));
     }
 
-    private function format(DateTimeImmutable $date): string
-    {
-        return $date->setTimezone(new DateTimeZone('UTC'))
-            ->format(self::DATE_FORMAT);
-    }
 }
