@@ -30,16 +30,18 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseFactoryInterface;
 
 final class RecoveryCodeReauthenticationHandlerTest extends TestCase
 {
-    /** @return iterable<string, array{bool, bool, bool, int}> */
+    /** @return iterable<string, array{bool, bool, bool, int|null}> */
     public static function outcomes(): iterable
     {
         yield 'different session owner' => [false, false, false, 401];
         yield 'invalid proof' => [true, false, false, 401];
         yield 'final admission denied' => [true, true, false, 401];
         yield 'fresh proof admitted' => [true, true, true, 204];
+        yield 'response unavailable before proof is spent' => [true, false, false, null];
     }
 
     #[DataProvider('outcomes')]
@@ -47,7 +49,7 @@ final class RecoveryCodeReauthenticationHandlerTest extends TestCase
         bool $sameOwner,
         bool $verified,
         bool $admitted,
-        int $status,
+        ?int $status,
     ): void {
         $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
         $session = self::session($subject);
@@ -58,7 +60,7 @@ final class RecoveryCodeReauthenticationHandlerTest extends TestCase
         $code = RecoveryCode::fromBytes(str_repeat('r', 16));
         $submitted = strtoupper($code->toString());
         $factor = $this->createMock(RecoveryCodeManagerInterface::class);
-        $factor->expects(self::exactly((int) $sameOwner))->method('consume')
+        $factor->expects(self::exactly((int) ($sameOwner && $status !== null)))->method('consume')
             ->with(self::identicalTo($subject), self::equalTo($code))
             ->willReturn($verified);
         $identities = $this->createMock(IdentityProviderInterface::class);
@@ -83,16 +85,36 @@ final class RecoveryCodeReauthenticationHandlerTest extends TestCase
             ->willReturn($grant);
         $sessions->method('isGrantCurrent')->willReturn(true);
 
+        $responseFailure = null;
+        $responses = new Psr17Factory();
+        if ($status === null) {
+            $responseFailure = new \RuntimeException('Could not allocate the response.');
+            $responses = $this->createMock(ResponseFactoryInterface::class);
+            $responses->expects(self::once())->method('createResponse')->with(204)
+                ->willThrowException($responseFailure);
+        }
+
         $handler = new RecoveryCodeReauthenticationHandler(
             $factor,
             new AuthenticatedSessionIssuer($sessions, $policies, new AuthenticationAdmission($identities, $guard)),
             new AuthSessionGrantPublisher($sessions, new SessionCookieTransport()),
-            new Psr17Factory(),
+            $responses,
         );
         $request = (new ServerRequest('POST', 'https://example.test/reauthenticate'))
             ->withAttribute(IdentityInterface::class, $identity)
             ->withAttribute(AuthSession::class, $session)
             ->withParsedBody(['code' => $submitted]);
+
+        if ($responseFailure !== null) {
+            try {
+                $handler->handle($request);
+                self::fail('The response failure must be propagated.');
+            } catch (\RuntimeException $exception) {
+                self::assertSame($responseFailure, $exception);
+            }
+
+            return;
+        }
 
         $response = $handler->handle($request);
 
