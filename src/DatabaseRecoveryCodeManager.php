@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace Componenta\Auth\RecoveryCode;
 
 use Componenta\Clock\UtcDateTimeCodec;
+use Componenta\Database\RowLock;
+use Componenta\Database\TableName;
+use Componenta\Database\WriterSelect;
 use Componenta\Identity\UuidInterface;
 use Componenta\Stdlib\RandomToken;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\Injection\Fragment;
-use Cycle\Database\Query\OnConflict;
 use DateTimeImmutable;
 use DateTimeZone;
 use Psr\Clock\ClockInterface;
@@ -26,10 +27,7 @@ final readonly class DatabaseRecoveryCodeManager implements
         private string $table = 'auth_recovery_codes',
         private string $subjectLockTable = 'auth_recovery_code_subject_locks',
     ) {
-        if (
-            preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/D', $this->table) !== 1
-            || preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/D', $this->subjectLockTable) !== 1
-        ) {
+        if (!TableName::isSimple($this->table) || !TableName::isSimple($this->subjectLockTable)) {
             throw new \InvalidArgumentException(
                 'Recovery-code table name is invalid.',
             );
@@ -109,10 +107,7 @@ final readonly class DatabaseRecoveryCodeManager implements
     #[\Override]
     public function remaining(UuidInterface $subjectId): int
     {
-        return $this->database->select()->withDriver(
-                $this->database->getDriver(DatabaseInterface::WRITE),
-                $this->database->getPrefix(),
-            )
+        return WriterSelect::create($this->database)
             ->from($this->table)
             ->where('subject_uuid', $subjectId->toString())
             ->where('used_at', null)
@@ -133,19 +128,12 @@ final readonly class DatabaseRecoveryCodeManager implements
 
     private function acquireSubjectLock(string $subject): void
     {
-        $this->database->insert($this->subjectLockTable)->values([
-            'subject_uuid' => $subject,
-            'lock_version' => 0,
-        ])->onConflict(OnConflict::target('subject_uuid')->doNothing())->run();
-
-        $affected = $this->database->update($this->subjectLockTable)
-            ->where('subject_uuid', $subject)
-            ->values(['lock_version' => new Fragment('lock_version + 1')])
-            ->run();
-
-        if ($affected !== 1) {
-            throw new \RuntimeException('Could not acquire recovery-code subject lock.');
-        }
+        RowLock::acquire(
+            database: $this->database,
+            table: $this->subjectLockTable,
+            key: ['subject_uuid' => $subject],
+            failureMessage: 'Could not acquire recovery-code subject lock.',
+        );
     }
 
     private static function hash(

@@ -10,10 +10,23 @@ use Componenta\Clock\FrozenClock;
 use Componenta\Identity\UuidFactory;
 use Cycle\Database\Database;
 use Cycle\Database\DatabaseInterface;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class StorageConsistencyTest extends TestCase
 {
+    #[TestWith(['invalid.name', 'locks'])]
+    #[TestWith(['codes', 'invalid-name'])]
+    public function testBothTableNamesMustBeSimpleIdentifiers(string $table, string $locks): void
+    {
+        $database = $this->database();
+        $clock = new FrozenClock('2030-01-01T00:00:00+00:00', 'UTC');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Recovery-code table name is invalid.');
+        new DatabaseRecoveryCodeManager($database, $clock, $table, $locks);
+    }
+
     public function testRemainingCountDoesNotUseAStaleReplica(): void
     {
         $primary = $this->database();
