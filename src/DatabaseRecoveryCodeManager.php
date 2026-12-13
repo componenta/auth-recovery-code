@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Componenta\Auth\RecoveryCode;
 
 use Componenta\Clock\UtcDateTimeCodec;
-use Componenta\Database\RowLock;
-use Componenta\Database\TableName;
-use Componenta\Database\WriterSelect;
+use Componenta\Cycle\Database\RowLock;
+use Componenta\Cycle\Database\TableName;
+use Componenta\Cycle\Database\WriterSelect;
 use Componenta\Identity\UuidInterface;
 use Componenta\Stdlib\RandomToken;
 use Cycle\Database\DatabaseInterface;
